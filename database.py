@@ -16,11 +16,12 @@ async def validate_connection():
         return False
 
 async def add_user(user_id):
+    """User ko create karega agar pehle se nahi hai"""
     user_id = int(user_id)
     await users_col.update_one(
         {"user_id": user_id},
         {"$setOnInsert": {
-            "premium": False, 
+            "premium": False,
             "premium_expiry": 0,
             "daily_usage": 0,
             "last_reset": int(time.time()),
@@ -33,42 +34,68 @@ async def get_user(user_id):
     user_id = int(user_id)
     user = await users_col.find_one({"user_id": user_id})
     if not user:
+        # Default data return (no DB write)
         return {"premium": False, "premium_expiry": 0, "daily_usage": 0, "last_reset": int(time.time())}
     
-    # Safe access to avoid KeyError
     if user.get("premium") and user.get("premium_expiry", 0) < int(time.time()):
         await users_col.update_one({"user_id": user_id}, {"$set": {"premium": False}})
         user["premium"] = False
     return user
 
 async def check_limit_only(user_id, amount):
+    """Sirf check karega (atomic-safe read)"""
     user = await get_user(user_id)
     if user.get("premium"):
         return True, 0
     
     current_time = int(time.time())
+    
+    # Agar 24 ghante ho gaye hain, toh reset flag dekh lete hain
     if current_time - user.get("last_reset", 0) > 86400:
-        await users_col.update_one({"user_id": user_id}, {"$set": {"daily_usage": 0, "last_reset": current_time}})
+        await users_col.update_one(
+            {"user_id": int(user_id)},
+            {"$set": {"daily_usage": 0, "last_reset": current_time}},
+            upsert=True
+        )
         user["daily_usage"] = 0
 
     if user.get("daily_usage", 0) + amount > Config.FREE_DAILY_LIMIT:
-        return False, Config.FREE_DAILY_LIMIT - user.get("daily_usage", 0)
+        return False, max(0, Config.FREE_DAILY_LIMIT - user.get("daily_usage", 0))
     return True, Config.FREE_DAILY_LIMIT - (user.get("daily_usage", 0) + amount)
 
 async def increment_usage(user_id, amount=1):
+    """
+    ATOMIC increment. Agar user exist nahi karta toh create karega with all default fields.
+    """
+    user_id = int(user_id)
+    current_time = int(time.time())
+    
     user = await get_user(user_id)
-    if not user.get("premium"):
-        # Upsert=True handles case where user might not exist in DB
-        await users_col.update_one(
-            {"user_id": int(user_id)}, 
-            {"$inc": {"daily_usage": amount}, "$setOnInsert": {"last_reset": int(time.time())}}, 
-            upsert=True
-        )
+    if user.get("premium"):
+        return  # Premium users ki limit nahi hoti
+        
+    await users_col.update_one(
+        {"user_id": user_id},
+        {
+            "$inc": {"daily_usage": amount},
+            "$setOnInsert": {
+                "premium": False,
+                "premium_expiry": 0,
+                "last_reset": current_time,
+                "session_string": None
+            }
+        },
+        upsert=True
+    )
 
 async def set_premium(user_id, days):
     user_id = int(user_id)
     expiry = int(time.time()) + (days * 86400)
-    await users_col.update_one({"user_id": user_id}, {"$set": {"premium": True, "premium_expiry": expiry}}, upsert=True)
+    await users_col.update_one(
+        {"user_id": user_id}, 
+        {"$set": {"premium": True, "premium_expiry": expiry}}, 
+        upsert=True
+    )
 
 async def set_user_session(user_id, session_string):
     user_id = int(user_id)
