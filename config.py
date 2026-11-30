@@ -15,6 +15,7 @@ class Config:
 
     @classmethod
     def validate(cls):
+        """Startup par check karega ki saari zaroori keys .env mein hain ya nahi"""
         missing = []
         if not cls.API_ID: missing.append("API_ID")
         if not cls.API_HASH: missing.append("API_HASH")
