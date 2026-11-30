@@ -8,7 +8,6 @@ users_col = db['users']
 settings_col = db['settings']
 
 async def validate_connection():
-    """Startup par MongoDB connection check karega"""
     try:
         await client.admin.command("ping")
         return True
@@ -18,30 +17,31 @@ async def validate_connection():
 
 async def add_user(user_id):
     user_id = int(user_id)
-    user = await users_col.find_one({"user_id": user_id})
-    if not user:
-        await users_col.insert_one({
-            "user_id": user_id, 
+    await users_col.update_one(
+        {"user_id": user_id},
+        {"$setOnInsert": {
             "premium": False, 
             "premium_expiry": 0,
             "daily_usage": 0,
             "last_reset": int(time.time()),
             "session_string": None
-        })
+        }},
+        upsert=True
+    )
 
 async def get_user(user_id):
     user_id = int(user_id)
     user = await users_col.find_one({"user_id": user_id})
     if not user:
-        return {"premium": False, "daily_usage": 0, "last_reset": int(time.time())} # Safe default
+        return {"premium": False, "premium_expiry": 0, "daily_usage": 0, "last_reset": int(time.time())}
     
-    if user.get("premium") and user["premium_expiry"] < int(time.time()):
+    # Safe access to avoid KeyError
+    if user.get("premium") and user.get("premium_expiry", 0) < int(time.time()):
         await users_col.update_one({"user_id": user_id}, {"$set": {"premium": False}})
         user["premium"] = False
     return user
 
 async def check_limit_only(user_id, amount):
-    """Sirf check karega ki limit bachi hai ya nahi, limit abhi nahi badhayega"""
     user = await get_user(user_id)
     if user.get("premium"):
         return True, 0
@@ -56,10 +56,14 @@ async def check_limit_only(user_id, amount):
     return True, Config.FREE_DAILY_LIMIT - (user.get("daily_usage", 0) + amount)
 
 async def increment_usage(user_id, amount=1):
-    """Sirf successful file download ke baad call hoga"""
     user = await get_user(user_id)
     if not user.get("premium"):
-        await users_col.update_one({"user_id": user_id}, {"$inc": {"daily_usage": amount}})
+        # Upsert=True handles case where user might not exist in DB
+        await users_col.update_one(
+            {"user_id": int(user_id)}, 
+            {"$inc": {"daily_usage": amount}, "$setOnInsert": {"last_reset": int(time.time())}}, 
+            upsert=True
+        )
 
 async def set_premium(user_id, days):
     user_id = int(user_id)
