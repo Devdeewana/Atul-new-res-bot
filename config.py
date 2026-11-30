@@ -3,19 +3,25 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+def get_int(env_var, default=0):
+    try:
+        val = os.getenv(env_var, str(default))
+        return int(val)
+    except ValueError:
+        return default
+
 class Config:
-    API_ID = int(os.getenv("API_ID", 0))
+    API_ID = get_int("API_ID", 0)
     API_HASH = os.getenv("API_HASH", "")
     BOT_TOKEN = os.getenv("BOT_TOKEN", "")
     SESSION_STRING = os.getenv("SESSION_STRING", "")
     MONGO_URI = os.getenv("MONGO_URI", "")
-    OWNER_ID = int(os.getenv("OWNER_ID", 0))
-    LOG_CHANNEL = int(os.getenv("LOG_CHANNEL", 0))
+    OWNER_ID = get_int("OWNER_ID", 0)
+    LOG_CHANNEL = get_int("LOG_CHANNEL", 0)
     FREE_DAILY_LIMIT = 50
 
     @classmethod
     def validate(cls):
-        """Startup par check karega ki saari zaroori keys .env mein hain ya nahi"""
         missing = []
         if not cls.API_ID: missing.append("API_ID")
         if not cls.API_HASH: missing.append("API_HASH")
