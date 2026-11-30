@@ -12,8 +12,10 @@ from pyrogram.types import InputMediaPhoto, InputMediaVideo, InputMediaDocument,
 from config import Config
 from database import *
 
+# Initialize Bot
 app = Client("saver_bot", api_id=Config.API_ID, api_hash=Config.API_HASH, bot_token=Config.BOT_TOKEN)
 
+# Initialize Default Userbot (Owner) if SESSION_STRING is provided
 default_userbot = None
 if Config.SESSION_STRING:
     default_userbot = Client("saver_userbot", api_id=Config.API_ID, api_hash=Config.API_HASH, session_string=Config.SESSION_STRING)
@@ -43,6 +45,7 @@ def parse_link(link: str):
 
 async def modify_caption(user_id, original_caption):
     caption = original_caption or ""
+    
     replace_rules = await get_setting(user_id, "replace")
     if replace_rules and isinstance(replace_rules, dict):
         for old, new in replace_rules.items():
@@ -128,7 +131,6 @@ async def process_media(client, message, ubot, chat_id, msg_id, target_chat):
                     elif msg.audio:
                         await client.send_audio(target_chat, file_path, caption=custom_caption)
                 finally:
-                    # Guaranteed cleanup of temporary file
                     if file_path and os.path.exists(file_path): 
                         os.remove(file_path)
                 return True
@@ -146,6 +148,7 @@ async def process_media(client, message, ubot, chat_id, msg_id, target_chat):
             return False
     return False
 
+# --- Commands ---
 @app.on_message(filters.command("start"))
 async def start(client, message):
     await add_user(message.from_user.id)
@@ -158,7 +161,7 @@ async def start(client, message):
 async def premium(client, message):
     user = await get_user(message.from_user.id)
     if user and user.get("premium"):
-        remaining = int((user["premium_expiry"] - time.time()) / 86400)
+        remaining = int((user.get("premium_expiry", 0) - time.time()) / 86400)
         await message.reply(f"🚀 **Premium Active**\n⏳ **Remaining: {remaining} days**\n\nAap apna account `/login` karke apni ID se download kar sakte hain.")
     else:
         await message.reply(f"❌ **Free User**\nAapki daily limit {Config.FREE_DAILY_LIMIT} files ki hai.\nUnlimited access ke liye owner se premium lein.")
@@ -180,6 +183,7 @@ async def set_chat(client, message):
     user_id = message.from_user.id
     user_session = await get_user_session(user_id)
     ubot = default_userbot
+    temp_ubot = None
     
     if user_session:
         temp_ubot = Client(":memory:", api_id=Config.API_ID, api_hash=Config.API_HASH, session_string=user_session)
@@ -196,7 +200,7 @@ async def set_chat(client, message):
     except Exception as e:
         await message.reply(f"❌ **Invalid Chat!** Error: `{e}`")
     finally:
-        if user_session and temp_ubot:
+        if temp_ubot:
             await temp_ubot.stop()
 
 @app.on_message(filters.command("remove_chat"))
@@ -285,6 +289,7 @@ async def add_premium(client, message):
     except Exception as e:
         await message.reply(f"Error: {e}")
 
+# --- Login / Logout Features ---
 @app.on_message(filters.command("login") & filters.private)
 async def login_handler(client, message):
     user_id = message.from_user.id
@@ -392,6 +397,7 @@ async def login_input_handler(client, message):
             del login_states[user_id]
             await message.reply(f"❌ Password galat hai ya koi error aaya: `{e}`")
 
+# --- Main Link Handler ---
 @app.on_message(filters.text & filters.private & filters.regex(r"https?://t\.me/"))
 async def link_handler(client, message):
     if message.text.startswith("/"): return
@@ -413,10 +419,12 @@ async def link_handler(client, message):
 
     user_session = await get_user_session(user_id)
     ubot = None
+    temp_ubot = None
     
     if user_session:
-        ubot = Client(":memory:", api_id=Config.API_ID, api_hash=Config.API_HASH, session_string=user_session)
-        await ubot.start()
+        temp_ubot = Client(":memory:", api_id=Config.API_ID, api_hash=Config.API_HASH, session_string=user_session)
+        await temp_ubot.start()
+        ubot = temp_ubot
     elif default_userbot:
         ubot = default_userbot
     else:
@@ -426,7 +434,7 @@ async def link_handler(client, message):
     try:
         await ubot.get_chat(chat)
     except Exception as e:
-        if user_session and ubot: await ubot.stop()
+        if temp_ubot: await temp_ubot.stop()
         return await status_msg.edit(f"❌ **Cannot access channel!**\nError: `{e}`")
         
     target_chat = await get_setting(user_id, "target_chat") or user_id
@@ -443,7 +451,7 @@ async def link_handler(client, message):
 
             success = await process_media(client, message, ubot, chat, msg_id, target_chat)
             if success: 
-                await increment_usage(user_id, 1) # Limit sirf success par badhegi
+                await increment_usage(user_id, 1)
                 count += 1
                 if count % 10 == 0:
                     await status_msg.edit(f"⏳ **Processing:** `{count}/{total}` files saved...")
@@ -457,21 +465,19 @@ async def link_handler(client, message):
                 await status_msg.edit(f"✅ **Done!** `{count}` files successfully saved.")
 
     finally:
-        # Task state guaranteed cleanup
         if user_id in active_tasks:
             del active_tasks[user_id]
-        # Temporary userbot disconnect
-        if user_session and ubot:
-            await ubot.stop()
+        if temp_ubot:
+            await temp_ubot.stop()
 
 async def main():
     try:
-        Config.validate() # Start par variables check karega
+        Config.validate()
     except ValueError as e:
         print(e)
         return
 
-    if not await validate_connection(): # MongoDB check karega
+    if not await validate_connection():
         return
         
     if Config.LOG_CHANNEL == 0 or Config.OWNER_ID == 0:
@@ -492,10 +498,18 @@ async def main():
         print("⚠️ CRITICAL WARNING: Bot is not an admin in LOG_CHANNEL! Files will fail.")
         
     print("✅ Bot is running successfully!")
-    await asyncio.Event().wait()
+    
+    try:
+        await asyncio.Event().wait()
+    finally:
+        print("Shutting down gracefully...")
+        await app.stop()
+        if default_userbot:
+            await default_userbot.stop()
+        client.close()
 
 if __name__ == "__main__":
     try:
         asyncio.run(main())
     except KeyboardInterrupt:
-        pass
+        print("Bot stopped by user.")
