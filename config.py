@@ -12,3 +12,16 @@ class Config:
     OWNER_ID = int(os.getenv("OWNER_ID", 0))
     LOG_CHANNEL = int(os.getenv("LOG_CHANNEL", 0))
     FREE_DAILY_LIMIT = 50
+
+    @classmethod
+    def validate(cls):
+        missing = []
+        if not cls.API_ID: missing.append("API_ID")
+        if not cls.API_HASH: missing.append("API_HASH")
+        if not cls.BOT_TOKEN: missing.append("BOT_TOKEN")
+        if not cls.MONGO_URI: missing.append("MONGO_URI")
+        if not cls.OWNER_ID: missing.append("OWNER_ID")
+        if not cls.LOG_CHANNEL: missing.append("LOG_CHANNEL")
+        
+        if missing:
+            raise ValueError(f"❌ Missing required environment variables: {', '.join(missing)}")
