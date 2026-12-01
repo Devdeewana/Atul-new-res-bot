@@ -525,7 +525,8 @@ async def main():
 
 if __name__ == "__main__":
     threading.Thread(target=run_health_server, daemon=True).start()
+    loop = asyncio.get_event_loop()
     try:
-        asyncio.run(main())
+        loop.run_until_complete(main())
     except KeyboardInterrupt:
         print("Bot stopped by user.")
