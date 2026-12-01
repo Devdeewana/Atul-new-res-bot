@@ -455,29 +455,62 @@ async def link_handler(client, message):
     target_chat = await get_setting(user_id, "target_chat") or user_id
     await status_msg.edit(f"⏳ **Processing:** `{chat}` from `{start}` to `{end}`\n\n*Use `/stop` to halt.*")
     
-    active_tasks[user_id] = "running"
-    count = 0
+        active_tasks[user_id] = "running"
+    PROCESS_DELAY = 10   # seconds
+    EDIT_EVERY = 3      # progress message itne sec me ek baar edit hoga
+    sent = 0
+    skipped = 0
+    processed = 0
+    last_edit = 0.0
+
+    def progress_text():
+        pct = int(processed * 100 / total) if total else 100
+        return (
+            "**⏳ 𝙋𝙍𝙊𝘾𝙀𝙎𝙎𝙄𝙉𝙂...**\n"
+            f"**📊 {pct}% 𝘾𝙊𝙈𝙋𝙇𝙀𝙏𝙀𝘿**\n"
+            f"**📩 {sent}/{total} 𝙎𝙀𝙉𝙏**\n"
+            f"**⏭ {skipped} 𝙎𝙆𝙄𝙋𝙋𝙀𝘿**"
+        )
+
+    async def safe_edit(text):
+        try:
+            await status_msg.edit(text)
+        except Exception:
+            pass
 
     try:
         for msg_id in range(start, end + 1):
             if active_tasks.get(user_id) == "stopped":
-                await status_msg.edit(f"⏹️ **Stopped by user.**\nSaved `{count}` files.")
+                await safe_edit(
+                    "**⏹ 𝙎𝙏𝙊𝙋𝙋𝙀𝘿 𝘽𝙔 𝙐𝙎𝙀𝙍**\n\n"
+                    f"**📩 𝙎𝙀𝙉𝙏: {sent}**\n"
+                    f"**⏭ 𝙎𝙆𝙄𝙋𝙋𝙀𝘿: {skipped}**\n"
+                    f"**🚀 𝙏𝙊𝙏𝘼𝙇: {processed}**"
+                )
                 break
 
             success = await process_media(client, message, ubot, chat, msg_id, target_chat)
-            if success: 
+            processed += 1
+            if success:
                 await increment_usage(user_id, 1)
-                count += 1
-                if count % 10 == 0:
-                    await status_msg.edit(f"⏳ **Processing:** `{count}/{total}` files saved...")
-            
-            await asyncio.sleep(1.5)
-            
-        if active_tasks.get(user_id) != "stopped":
-            if count == 0:
-                await status_msg.edit("❌ **Failed to save files.** Either they were deleted or access is restricted.")
+                sent += 1
             else:
-                await status_msg.edit(f"✅ **Done!** `{count}` files successfully saved.")
+                skipped += 1
+
+            now = time.time()
+            if now - last_edit >= EDIT_EVERY:
+                await safe_edit(progress_text())
+                last_edit = now
+
+            await asyncio.sleep(PROCESS_DELAY)
+
+        if active_tasks.get(user_id) != "stopped":
+            await safe_edit(
+                "**✅ 𝘾𝙊𝙈𝙋𝙇𝙀𝙏𝙀𝘿 𝙎𝙐𝘾𝘾𝙀𝙎𝙎𝙁𝙐𝙇𝙇𝙔**\n\n"
+                f"**📩 𝙎𝙀𝙉𝙏: {sent}**\n"
+                f"**⏭ 𝙎𝙆𝙄𝙋𝙋𝙀𝘿: {skipped}**\n"
+                f"**🚀 𝙏𝙊𝙏𝘼𝙇: {processed}**"
+            )
 
     finally:
         if user_id in active_tasks:
