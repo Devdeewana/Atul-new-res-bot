@@ -455,7 +455,7 @@ async def link_handler(client, message):
     target_chat = await get_setting(user_id, "target_chat") or user_id
     await status_msg.edit(f"⏳ **Processing:** `{chat}` from `{start}` to `{end}`\n\n*Use `/stop` to halt.*")
     
-        active_tasks[user_id] = "running"
+    active_tasks[user_id] = "running"
     PROCESS_DELAY = 10   # seconds
     EDIT_EVERY = 3      # progress message itne sec me ek baar edit hoga
     sent = 0
