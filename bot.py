@@ -11,6 +11,21 @@ from pyrogram.errors import (
 from pyrogram.types import InputMediaPhoto, InputMediaVideo, InputMediaDocument, InputMediaAudio
 from config import Config
 from database import *
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+class Health(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"ok")
+    do_HEAD = do_GET
+    def log_message(self, *args):
+        pass
+
+def run_health_server():
+    port = int(os.environ.get("PORT", 10000))
+    HTTPServer(("0.0.0.0", port), Health).serve_forever()
 
 # Initialize Bot
 app = Client("saver_bot", api_id=Config.API_ID, api_hash=Config.API_HASH, bot_token=Config.BOT_TOKEN)
@@ -509,6 +524,7 @@ async def main():
         client.close()
 
 if __name__ == "__main__":
+    threading.Thread(target=run_health_server, daemon=True).start()
     try:
         asyncio.run(main())
     except KeyboardInterrupt:
